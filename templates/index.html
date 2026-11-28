@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>档案影印件遮盖 - 上传</title>
+<style>
+  body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+         max-width: 860px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 22px; }
+  .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin: 16px 0; }
+  .flash { background: #fff3cd; border: 1px solid #ffe69c; padding: 8px 12px;
+           border-radius: 6px; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; font-size: 14px; }
+  .hint { color: #666; font-size: 13px; }
+  button { padding: 8px 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>档案影印件遮盖</h1>
+
+{% with messages = get_flashed_messages() %}
+  {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
+{% endwith %}
+
+<div class="card">
+  <form method="post" action="/upload" enctype="multipart/form-data">
+    <p>
+      <input type="file" name="file" accept="image/png" required>
+      <button type="submit">上传并开始圈注</button>
+    </p>
+    <p class="hint">仅支持 PNG，最长边不超过 {{ max_side }} 像素。上传后可在多个窗口同时圈注。</p>
+  </form>
+</div>
+
+<h2>已上传档案</h2>
+{% if docs %}
+<table>
+  <tr><th>文件名</th><th>尺寸</th><th>圈注框数</th><th>圈注版本</th><th>上传时间(UTC)</th><th></th></tr>
+  {% for d in docs %}
+  <tr>
+    <td>{{ d.filename }}</td>
+    <td>{{ d.width }}×{{ d.height }}</td>
+    <td>{{ d.box_count }}</td>
+    <td>v{{ d.version }}</td>
+    <td>{{ d.created_at }}</td>
+    <td><a href="/doc/{{ d.id }}">打开圈注</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="hint">暂无档案。</p>
+{% endif %}
+</body>
+</html>

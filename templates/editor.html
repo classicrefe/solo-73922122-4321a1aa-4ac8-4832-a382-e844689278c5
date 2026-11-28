@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圈注 - {{ filename }}</title>
+<style>
+  body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+         margin: 0; color: #222; }
+  header { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #ddd;
+           padding: 10px 16px; display: flex; gap: 14px; align-items: center;
+           flex-wrap: wrap; z-index: 10; }
+  header .title { font-weight: 600; }
+  button { padding: 6px 12px; cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  #verInfo { font-size: 13px; color: #555; }
+  #verInfo .warn { color: #b00020; font-weight: 600; }
+  #msg { font-size: 13px; color: #0a6; }
+  main { display: flex; gap: 16px; padding: 16px; align-items: flex-start; flex-wrap: wrap; }
+  #canvasWrap { border: 1px solid #ccc; line-height: 0; }
+  canvas { cursor: crosshair; max-width: 100%; }
+  #side { width: 300px; font-size: 14px; }
+  #boxList { list-style: none; padding: 0; margin: 8px 0; max-height: 320px; overflow: auto; }
+  #boxList li { display: flex; justify-content: space-between; align-items: center;
+                padding: 4px 8px; border: 1px solid #eee; border-radius: 4px; margin-bottom: 4px; }
+  #boxList li.sel { border-color: #d00; background: #fff5f5; }
+  #boxList button { padding: 2px 8px; font-size: 12px; }
+  #prevSec { padding: 0 16px 24px; }
+  #prevImg { max-width: 100%; border: 2px solid #0a6; }
+  .hint { color: #666; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <a href="/">← 列表</a>
+  <span class="title">{{ filename }}</span>
+  <button id="btnRefresh" type="button">刷新圈注</button>
+  <button id="btnDelete" type="button" disabled>删除选中框</button>
+  <button id="btnPreview" type="button">生成预览（核对）</button>
+  <button id="btnDownload" type="button" disabled>下载已核对 PNG</button>
+  <span id="verInfo"></span>
+  <span id="msg"></span>
+</header>
+
+<main>
+  <div id="canvasWrap"><canvas id="cv"></canvas></div>
+  <div id="side">
+    <p class="hint">在图上按住拖动即可画框遮盖；点击已有框可选中。多个窗口同时圈注时，本页每 4 秒自动同步。</p>
+    <h3>圈注框（<span id="boxCount">0</span>）</h3>
+    <ul id="boxList"></ul>
+  </div>
+</main>
+
+<section id="prevSec" style="display:none">
+  <h3>遮盖预览 <span id="prevInfo" class="hint"></span></h3>
+  <p class="hint">以下为服务器按当前圈注渲染的效果（浏览器缩放显示，下载为原尺寸）。核对无误后点击“下载已核对 PNG”。</p>
+  <img id="prevImg" alt="遮盖预览">
+</section>
+
+<script>
+const DOC_ID = {{ doc_id|tojson }};
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const boxListEl = document.getElementById('boxList');
+const boxCountEl = document.getElementById('boxCount');
+const verInfoEl = document.getElementById('verInfo');
+const msgEl = document.getElementById('msg');
+const prevSec = document.getElementById('prevSec');
+const prevImg = document.getElementById('prevImg');
+const prevInfo = document.getElementById('prevInfo');
+const btnDelete = document.getElementById('btnDelete');
+const btnDownload = document.getElementById('btnDownload');
+
+const img = new Image();
+let boxes = [];            // 服务器当前圈注
+let version = null;        // 服务器圈注版本
+let previewVersion = null; // 已核对预览对应的版本
+let selected = null;       // 选中框 id
+let scale = 1;
+let dragging = false, moved = false, startPt = null, curPt = null;
+
+img.onload = () => {
+  const maxW = Math.min(1100, window.innerWidth - 380);
+  scale = maxW / img.naturalWidth;
+  cv.width = maxW;
+  cv.height = Math.round(img.naturalHeight * scale);
+  draw();
+};
+img.src = `/doc/${DOC_ID}/image`;
+
+function draw() {
+  if (!img.complete || !img.naturalWidth) return;
+  ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  for (const b of boxes) {
+    ctx.fillStyle = (b.id === selected) ? 'rgba(220,0,0,0.55)' : 'rgba(0,0,0,0.72)';
+    ctx.fillRect(b.x * scale, b.y * scale, b.w * scale, b.h * scale);
+    ctx.strokeStyle = '#f33';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(b.x * scale + .5, b.y * scale + .5, b.w * scale - 1, b.h * scale - 1);
+  }
+  if (dragging && startPt && curPt) {
+    const r = normRect(startPt, curPt);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
+    ctx.strokeStyle = '#ff0';
+    ctx.strokeRect(r.x * scale + .5, r.y * scale + .5, r.w * scale - 1, r.h * scale - 1);
+  }
+}
+
+function normRect(a, b) {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+}
+
+function evToImg(e) {
+  const rect = cv.getBoundingClientRect();
+  return {
+    x: Math.round((e.clientX - rect.left) / scale),
+    y: Math.round((e.clientY - rect.top) / scale),
+  };
+}
+
+cv.addEventListener('mousedown', e => {
+  dragging = true; moved = false;
+  startPt = curPt = evToImg(e);
+});
+cv.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  curPt = evToImg(e);
+  if (Math.abs(curPt.x - startPt.x) > 2 || Math.abs(curPt.y - startPt.y) > 2) moved = true;
+  draw();
+});
+cv.addEventListener('mouseup', async e => {
+  if (!dragging) return;
+  dragging = false;
+  curPt = evToImg(e);
+  const r = normRect(startPt, curPt);
+  if (moved && r.w >= 3 && r.h >= 3) {
+    await addBox(r);
+  } else {
+    // 视为点击：选中命中的最上层框
+    const hit = [...boxes].reverse().find(b =>
+      curPt.x >= b.x && curPt.x < b.x + b.w && curPt.y >= b.y && curPt.y < b.y + b.h);
+    selected = hit ? hit.id : null;
+    draw(); renderList(); updateInfo();
+  }
+});
+
+async function addBox(r) {
+  const resp = await fetch(`/api/doc/${DOC_ID}/boxes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(r),
+  });
+  if (!resp.ok) { msg('添加框失败'); await loadState(true); return; }
+  applyState(await resp.json());
+  msg('已保存 1 个框');
+}
+
+async function deleteBox(id) {
+  const resp = await fetch(`/api/doc/${DOC_ID}/boxes/${id}`, { method: 'DELETE' });
+  if (!resp.ok) { msg('删除失败'); await loadState(true); return; }
+  if (selected === id) selected = null;
+  applyState(await resp.json());
+  msg('已删除框 #' + id);
+}
+
+async function loadState(force) {
+  const resp = await fetch(`/api/doc/${DOC_ID}/boxes`);
+  if (!resp.ok) return;
+  const s = await resp.json();
+  if (force || s.version !== version) applyState(s);
+  else updateInfo();
+}
+
+function applyState(s) {
+  version = s.version;
+  boxes = s.boxes;
+  if (selected && !boxes.some(b => b.id === selected)) selected = null;
+  if (!dragging) draw();
+  renderList(); updateInfo();
+}
+
+function renderList() {
+  boxCountEl.textContent = boxes.length;
+  boxListEl.innerHTML = '';
+  for (const b of boxes) {
+    const li = document.createElement('li');
+    if (b.id === selected) li.classList.add('sel');
+    const label = document.createElement('span');
+    label.textContent = `#${b.id} (${b.x},${b.y}) ${b.w}×${b.h}`;
+    label.style.cursor = 'pointer';
+    label.onclick = () => { selected = b.id; draw(); renderList(); updateInfo(); };
+    const del = document.createElement('button');
+    del.textContent = '删除';
+    del.onclick = () => deleteBox(b.id);
+    li.append(label, del);
+    boxListEl.appendChild(li);
+  }
+}
+
+function updateInfo() {
+  let html = `服务器圈注版本 v${version ?? '—'} ｜ 已核对预览 v${previewVersion ?? '—'}`;
+  if (previewVersion !== null && version !== null && previewVersion !== version) {
+    html += ' <span class="warn">圈注已变化，请重新生成预览核对</span>';
+  }
+  verInfoEl.innerHTML = html;
+  btnDelete.disabled = selected === null;
+  btnDownload.disabled = previewVersion === null;
+}
+
+function msg(t) {
+  msgEl.textContent = t;
+  setTimeout(() => { if (msgEl.textContent === t) msgEl.textContent = ''; }, 4000);
+}
+
+document.getElementById('btnRefresh').onclick = () => loadState(true);
+btnDelete.onclick = () => { if (selected !== null) deleteBox(selected); };
+
+document.getElementById('btnPreview').onclick = async () => {
+  const resp = await fetch(`/api/doc/${DOC_ID}/preview?t=${Date.now()}`);
+  if (!resp.ok) { msg('预览生成失败'); return; }
+  previewVersion = parseInt(resp.headers.get('X-Annotations-Version'), 10);
+  const blob = await resp.blob();
+  if (prevImg.src) URL.revokeObjectURL(prevImg.src);
+  prevImg.src = URL.createObjectURL(blob);
+  prevSec.style.display = 'block';
+  prevInfo.textContent = `（依据圈注版本 v${previewVersion} 渲染）`;
+  prevSec.scrollIntoView({ behavior: 'smooth' });
+  updateInfo();
+};
+
+btnDownload.onclick = async () => {
+  if (previewVersion === null) return;
+  const resp = await fetch(`/api/doc/${DOC_ID}/download`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: previewVersion }),
+  });
+  if (resp.status === 409) {
+    previewVersion = null;
+    updateInfo();
+    await loadState(true);
+    alert('圈注已被其他窗口修改，下载已拒绝。\n请重新“生成预览”核对后再下载。');
+    return;
+  }
+  if (!resp.ok) { alert('下载失败：' + resp.status); return; }
+  const blob = await resp.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'redacted_' + DOC_ID + '.png';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  msg('已下载（黑块已写入图片）');
+};
+
+loadState(true);
+setInterval(() => { if (!dragging) loadState(false); }, 4000);
+</script>
+</body>
+</html>

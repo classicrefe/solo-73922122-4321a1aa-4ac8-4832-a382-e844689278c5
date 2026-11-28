@@ -1,0 +1,15 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DATA_DIR=/data
+      # 生产环境请改成随机值
+      - SECRET_KEY=change-me-in-production
+    volumes:
+      - archive_data:/data
+    restart: unless-stopped
+
+volumes:
+  archive_data:
